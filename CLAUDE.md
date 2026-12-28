@@ -1,164 +1,87 @@
 # CLAUDE.md — UCON Kitchen
 
-Rules for Claude (Claude Code and chat) working in this repository.
+Global rules (`~/.claude/CLAUDE.md`) apply; only project rules are here.
+Labels: [Owner] set by Andriy · [Code] path:line · TO VERIFY open.
 
-## What this project is
+## Purpose and MVP boundary [Owner]
+AI Design Assistant runs kitchen discovery, builds structured Project State, qualifies, hands off to a
+human designer. The MVP ends at that handoff — **not** a kitchen planner or production configurator.
+The "What NOT to build now" list in `docs/ROADMAP.md` is binding.
 
-Conversational Kitchen Design & Qualification Platform. AI Design Assistant runs
-discovery, builds structured Project State, qualifies, hands off to a human designer.
-MVP ends at the human-designer handoff — **not** a kitchen planner or production
-configurator. See `README.md` and `docs/ROADMAP.md` for scope.
+## Stack and commands
+- Today: in-memory TypeScript (ESM) terminal slice; `tsx`, Vercel AI SDK, `@ai-sdk/openai`, `zod`.
+  [Code] package.json:5-18
+- Target, not built: Next.js on Vercel (`project.ucon.us`), OpenAI Responses API, Supabase (Postgres,
+  Auth, Storage), PostHog; Stripe deferred. [Owner] README.md, DECISIONS.md
 
-## This repo is isolated from the UCON Field App
-
-Never assume shared code, schema, auth, or data with `ucon-field-app`. They share only
-accounts and workflow. Do not import from or reference the Field App codebase.
-
-## Development workflow (mandatory)
-
-6 phases: 0-Filter → 1-Spec → 2-Design → 3-Implementation → 4-Validation → 5-Release.
-
-- Chat / Cowork sessions: Phases 0–2 (filter, spec, design) and reviewing Claude Code's
-  work. **Production code is written in Claude Code sessions, not in chat.**
-- Before any feature, run **Phase 0**: whose time does it save; framework
-  cash → margin → capacity → risk → founder dependency; could it be an SOP instead.
-- Every spec must match `specs/spec-template.md` and live in `specs/` before a dev
-  session opens. No spec = no session.
-- Architectural decisions end with a drafted `DECISIONS.md` entry to commit at release.
-- Andriy is not a professional developer: explain steps in plain language, one command
-  at a time, with expected output. Show code/diffs before applying ("show first, then
-  change"). Understand root cause before any fix.
-
-## Modes
-
-- **FULL** (mandatory) when work touches: auth, permissions/RLS, money, or live data.
-  Requires a clean-session security review + real-device acceptance testing before merge
-  to `main`.
-- **LIGHT** for low-risk internal work.
-- **HOTFIX** when prod is broken: fix + retroactive spec + same-day security review if it
-  touched auth/rules.
-
-### FULL-mode surfaces specific to this app
-
-- **Supabase Row Level Security (RLS)** policies — the equivalent of Firestore rules.
-  Any RLS change is FULL mode.
-- **Anonymous visitor traffic** — public, unauthenticated. Rate-limiting and abuse/cost
-  control (AI inference is paid per conversation) are security concerns, not features.
-- **PII** — homeowner contact, address, photos. Privacy and access scoping are FULL mode.
-- **Budget / qualification** data is money-adjacent → FULL mode.
-
-## Non-negotiable architecture rules
-
-- The **chat transcript is not the database.** Project State + append-only events are the
-  source of truth. See `docs/PROJECT_STATE.md`.
-- The **LLM never writes milestone transitions directly.** It emits events; the
-  deterministic rules engine computes transitions.
-- **No business logic inside the Vercel AI SDK.** The SDK is a streaming/UI layer only.
-- Build a **modular monolith**, not microservices. Keep clean boundaries between:
-  conversation, project state, qualification, rules, files, human review, analytics.
-- **Automation First → Human When Valuable → Deterministic Validation When Critical.**
-  For the first 20–50 customers, if a human can do a backend step in five minutes, keep
-  it manual. Automate only after usage shows repetition.
-
-## Git hygiene
-
-- Commit author must be `andrew@ucon.us` (`git config user.email andrew@ucon.us`).
-- Repo lives at `~/dev/ucon-kitchen` on both machines — **outside iCloud** (iCloud
-  corrupts git repos). Sync via `git push` / `git pull`.
-- Remote: `github.com/UCONSD/ucon-kitchen` (private). PAT in macOS Keychain.
-- Cowork/Claude Desktop can read/write docs and specs but **cannot `git commit/push`**
-  (sandbox has no write access to `.git/objects`). After any Cowork edit, run
-  `git add/commit/push` in Terminal or Claude Code.
-
-## Ownership rule
-
-"Own on write, not read." Cowork/chat owns `specs/` and `docs/` for writing; Claude Code
-owns code for writing; either can read anything.
-
-## Session context and discipline
-
-**Spec.** A coding session does not start without a filled-in spec based on
-`docs/spec-template.md`. No spec, no session. The template itself explains the
-structure and the size limit.
-
-**Usable context is ~100k tokens**, regardless of the advertised window size.
-Watch the counter on every turn.
-
-**At ~100k the session ends.** Not "carry on carefully" — close it and open a new
-one with a new spec. Work produced past that line costs more to verify than to
-redo.
-
-**Auto-compact is a red flag.** On compaction the model drops whatever it judged
-unimportant, and does not report what. If compaction fired during coding, the
-session's output is treated as suspect and re-verified in full, and the session
-is not continued.
-
-**Code review is always a separate session**, never the one that wrote the code.
-Tests written by the same model in the same line of reasoning turn CI green on
-wrong code: a misreading of the task lands in the code and in the test
-identically.
-
-**The planning session does not make decisions the coding session will make on
-its own from its own context.** A spec says WHICH files change and what the
-result must be. It does not say HOW to write the code.
-
-**Progressive disclosure.** This file holds pointers, not architecture: "need the
-architecture — read that file". CLAUDE.md is always in context, so it carries
-only what is always needed.
-
-**Code comments explain "why this way and not otherwise"**, not what the line
-does. They are the project's main long-lived context: specs are archived once
-executed, the code stays.
-
-## Вывод терминала: команда `cl`
-
-Терминал Андрея агенту не виден — оболочка моста это отдельная песочница, а не его Мак.
-Не предлагай перенаправлять вывод во временные файлы, канал уже есть.
-
-Команды для Андрея давай с префиксом `cl`:
-
-```
-cl 'cd ~/dev/ucon-kitchen && npm test'
+```bash
+npm ci              # install
+npm test            # src/**/*.test.ts
+npx tsc --noEmit    # type check (no npm script)
+npm run roleplay    # chat; needs OPENAI_API_KEY in .env.local, calls OpenAI (paid)
 ```
 
-Программа `~/.ucon/bin/cl` выполняет команду, показывает вывод на экране и пишет
-стенограмму в `~/dev/_claude/terminal.log` — машина, учётка, папка, проект, команда,
-вывод, код выхода. Этот файл читай сам через мост; папка `~/dev` должна быть
-подключена к сессии.
+No build, lint or dev-server script. [Code] package.json:5-8, src/cli.ts:7-13
 
-Аргументы с пробелами заворачивай в одинарные кавычки целиком — двойные съедаются
-при передаче.
+## Layout
+`src/cli.ts` entry · `src/llm.ts` prompts, model calls · `src/engine/` deterministic rules, tests ·
+`specs/` · `docs/` · `DECISIONS.md`.
+Skip when searching: `node_modules/`, `.next/`, `out/`, `build/`, `dist/`, `coverage/`, `package-lock.json`.
 
-Скриншоты лог не заменяет: визуальное (окна настроек, строка меню, цвета) по-прежнему
-приходит от Андрея.
+## Isolation from the UCON Field App [Owner]
+No shared code, schema, auth or data with `ucon-field-app`; never import or reference its codebase
+(only accounts and workflow are shared). Why: a change here must never reach live field data or its rules.
 
-## Feature workflow
+## Non-negotiable architecture rules [Owner]
+- **The chat transcript is not the database**; Project State + append-only events are the truth.
+  Why: otherwise a smart conversation sits on a dumb system.
+- **The LLM never writes milestone transitions**; it emits events, the rules engine computes them.
+  Why: transitions must be deterministic, auditable, testable.
+- **The engine alone decides `next_best_action`; the LLM only phrases it.** Why: the LLM drifted off-mandate.
+- **No business logic inside the Vercel AI SDK** (streaming/UI only). Why: same as transitions.
+- **Modular monolith**, not microservices; keep conversation, project state, qualification, rules, files,
+  human review, analytics separate. Why: right size for a solo MVP, extractable later.
+- **Automation first → human when valuable → deterministic validation when critical.** For the first
+  20–50 customers a five-minute manual backend step stays manual. Why: automate only proven repetition.
 
-**Uncertainty goes left.** The first one or two stories of an epic are done with
-the owner in the loop, turn by turn — that is where every design decision gets
-made. The rest run as a loop with review at the end.
+## Modes [Owner]
+- **FULL** (mandatory): auth, permissions/RLS, money, live data. Clean-session security review and
+  real-device acceptance test before merge to `main`.
+- **LIGHT**: low-risk internal work. **HOTFIX**: prod broken — fix, retroactive spec, same-day security
+  review if auth/rules were touched.
+- FULL surfaces here: any Supabase **RLS** policy (the security boundary); **anonymous traffic**
+  (rate limit, abuse/cost — AI inference is paid per conversation); **PII** (contact, address, photos);
+  **budget/qualification** data (money-adjacent).
 
-**Tracer bullet.** A new feature starts as one thin scenario driven all the way
-through every layer (Postgres → API → UI → report). Everything else is grown on
-top of that once it runs end to end.
+## Workflow (mandatory) [Owner]
+Full text: `docs/DEV_WORKFLOW.md` — read before any feature or fix.
 
-**Epic stories are written immediately before work on the epic starts**, not in
-advance. After the first story the remaining ones change.
+- 0-Filter → 1-Spec → 2-Design → 3-Implementation → 4-Validation → 5-Release. Chat/Cowork do 0–2 and
+  review (and write `specs/`, `docs/`); production code only in Claude Code.
+- Phase 0: whose time it saves; cash → margin → capacity → risk → founder dependency; could an SOP do it.
+- No spec in `specs/`, no coding session (exception: a couple of lines in one file). Templates (recommendation, not
+  [Owner]): `specs/spec-template.md` for features, `docs/spec-template.md` for single stories.
+- Code review is always a separate session. Session ends at ~100k tokens; after auto-compact re-verify all.
+- Show diffs before applying, explain plainly, find root cause first. Comments explain why.
+- Architectural decisions go to `DECISIONS.md` (4 columns) at release.
+- Claude commits and pushes after Andriy's click (global rule).
 
-**No parallelism inside an epic.** Between epics, parallelise along the
-dependency graph.
-
-**When the result is wrong, first locate the error.**
-- Error in the spec → fix the spec and regenerate the code in full. Do not patch
-  code against a spec that is wrong.
-- Error in the coding → do not touch the spec.
-
-**Blast radius = 0** (a couple of lines in one file): no spec needed. Review by a
-separate session is still mandatory.
-
-**Do not give screenshots to the coding agent** — they are expensive in tokens.
-Hand it the structure instead.
-
-## Выбор модели
-
-Перед началом работы оцени, подходит ли текущая модель задаче. Если нет — скажи об этом одной строкой до начала работы и предложи `/model`. Ориентир: Fable — спека, архитектура, длинные автономные прогоны; Opus — решения и ревью; Sonnet — кодинг по готовой спеке и рутина; Haiku — быстрые справки. Не повторяй совет, если Андрей решил остаться. Если дважды ошибся на одном и том же — предложи новую сессию на модели выше.
+## Index — read when
+| File | Inside · read when |
+|---|---|
+| `README.md` | Product brief, target stack, repo map · first contact |
+| `DECISIONS.md` | Decisions, reasons, rejected options · before changing architecture or stack |
+| `docs/PROJECT_STATE.md` | State, data model, events, guards · before touching state or rules |
+| `docs/ARCHITECTURE.md` | Modules, data flow, environments · adding a module, layer, channel |
+| `docs/ROADMAP.md` | MVP scope, not-to-build, success criterion · scoping |
+| `docs/PRODUCT_BRIEF.md` | Full handoff, Russian, 1200 lines · need original intent; read by section |
+| `docs/DEV_WORKFLOW.md` | Full workflow, sessions, git/machines · starting a feature or session |
+| `docs/spec-template.md` | Story spec template (copy of UCON Business OS) · writing a story |
+| `docs/ucon-module-map.md` | UCON module map, draft, Russian (copy) · cross-repo questions |
+| `docs/sessions/` | Proven, not tested, owed · resuming the conversation loop |
+| `docs/validation/` | Happy-path validation prompt · Phase 4 |
+| `specs/2026-08-10-required-information-model.md` | Required facts, confidence · changing fields |
+| `specs/2026-08-10-qualification-rules-engine.md` | Statuses, budget floors, service area · changing `src/engine/` |
+| `specs/2026-08-10-conversation-playbook.md` | Question order logic · changing prompts |
+| `specs/2026-08-11-conversation-loop-mvp.md` | Built slice, acceptance criteria · working on the loop |
+| `specs/spec-template.md`, `specs/session-checklist.md` | Feature spec, checklist · before a dev session |
