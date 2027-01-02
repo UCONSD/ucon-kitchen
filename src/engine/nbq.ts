@@ -1,42 +1,37 @@
-import { isBudgetHandled } from './budgetFloor.js';
+import { budgetVerdict, isBudgetHandled } from './budgetFloor.js';
 import { evaluateHardFloor } from './hardFloor.js';
 import type { NextBestAction, ProjectState } from './types.js';
 
-// The P0-P6 priority ladder from specs/2026-08-10-conversation-playbook.md §4.5, reduced to
-// the fields this slice actually tracks (no photos, no site_work_complexity/layout_type/
-// island — see hardFloor.ts). This is the engine's own "ground truth" pick for the debug
-// view, computed independently of whatever the LLM proposed that turn, so the two can be
-// compared during role-play. It does not gate anything by itself — only the hard-floor
-// delivery check in orchestrate.ts does.
+// A question is asked at most twice (the second time reworded), so no conversation can loop.
+export const MAX_ASKS = 2;
+
+// The priority ladder from specs/2026-08-10-conversation-playbook.md §4.5, reduced to the fields
+// this slice actually tracks (no photos, no site_work_complexity/layout_type/island — see
+// hardFloor.ts). The engine alone picks; DELIVER_FIRST_VALUE happens only above the hard floor.
 export function computeNextBestAction(state: ProjectState): NextBestAction {
-  // P0 - serviceability
-  if (state.zip === null) return 'ASK_ZIP';
+  // A ZIP already known to be out of area ends discovery, whatever else is unknown.
   if (state.serviceable === false) return 'OUT_OF_AREA_REVIEW';
 
-  // P1 - project context + scope
-  if (state.project_type === null) return 'ASK_PROJECT_CONTEXT';
-  if (state.project_scope === 'unknown_scope') return 'ASK_SCOPE';
+  const gaps: [boolean, NextBestAction][] = [
+    [state.project_type === null, 'ASK_PROJECT_CONTEXT'], // P0
+    [state.zip === null, 'ASK_ZIP'], // P1
+    [state.project_scope === 'unknown_scope', 'ASK_SCOPE'], // P2
+    [!isBudgetHandled(state.budget_source), 'ASK_BUDGET'], // P3
+    [state.size_class === 'UNKNOWN', 'ASK_SIZE_CLASS'], // P4
+    [state.layout_change === 'UNKNOWN', 'ASK_LAYOUT_CHANGE'],
+    [state.product_level === 'UNKNOWN' && state.appliance_tier === 'UNKNOWN', 'ASK_PRODUCT_OR_APPLIANCE'],
+    [state.primary_pain_points.length === 0 && state.primary_must_haves.length === 0, 'ASK_CUSTOMER_VALUE'], // P5
+  ];
+  const next = gaps.find(([open, action]) => open && (state.asked[action] ?? 0) < MAX_ASKS);
+  if (next) return next[1];
 
-  // P2 - budget approach
-  if (!isBudgetHandled(state.budget_source)) return 'ASK_BUDGET';
-
-  // P3 - hard-floor cost blockers
-  if (state.size_class === 'UNKNOWN') return 'ASK_SIZE_CLASS';
-  if (state.layout_change === 'UNKNOWN') return 'ASK_LAYOUT_CHANGE';
-  if (state.product_level === 'UNKNOWN' && state.appliance_tier === 'UNKNOWN') {
-    return 'ASK_PRODUCT_OR_APPLIANCE';
+  // QUAL-MISMATCH-001: below the floor there is one question, plus one follow-up when they agree
+  // without naming the new value. Then close; never a designer.
+  if (budgetVerdict(state) === 'BELOW_FLOOR') {
+    const timesAsked = state.asked.ASK_SCOPE_OR_BUDGET ?? 0;
+    return timesAsked === 0 || (timesAsked < MAX_ASKS && state.open_to_change) ? 'ASK_SCOPE_OR_BUDGET' : 'NURTURE';
   }
 
-  // P4 - customer value (required for delivery, not a pricing input)
-  if (state.primary_pain_points.length === 0 && state.primary_must_haves.length === 0) {
-    return 'ASK_CUSTOMER_VALUE';
-  }
-
-  // Hard floor met -> deliver. Otherwise P5 (reduced): the second product/appliance signal
-  // is the only accuracy enhancer this slice can still ask for.
-  if (evaluateHardFloor(state).met) return 'DELIVER_FIRST_VALUE';
-  if (state.product_level === 'UNKNOWN' || state.appliance_tier === 'UNKNOWN') {
-    return 'ASK_PRODUCT_OR_APPLIANCE';
-  }
-  return 'DELIVER_FIRST_VALUE';
+  // Nothing left to ask: deliver above the floor, otherwise say what is missing.
+  return evaluateHardFloor(state).met ? 'DELIVER_FIRST_VALUE' : 'SUMMARIZE_PROGRESS';
 }

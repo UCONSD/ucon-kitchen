@@ -40,7 +40,10 @@ export const NEXT_BEST_ACTIONS = [
   'ASK_PRODUCT_OR_APPLIANCE',
   'ASK_CUSTOMER_VALUE',
   'DELIVER_FIRST_VALUE',
+  'ASK_SCOPE_OR_BUDGET',
+  'NURTURE',
   'OUT_OF_AREA_REVIEW',
+  'SUMMARIZE_PROGRESS',
 ] as const;
 export type NextBestAction = (typeof NEXT_BEST_ACTIONS)[number];
 
@@ -66,6 +69,8 @@ export interface CandidateFact {
   field: MaterializableField;
   value: string | number | string[];
   confidence: FactConfidence;
+  // Verbatim words of the homeowner. Required for project_scope and budget (see evidence.ts).
+  evidence?: string;
 }
 
 export interface ProjectEvent {
@@ -99,6 +104,10 @@ export interface ProjectState {
   // Medium-confidence candidates held for a soft-correction prompt, not yet written to the
   // authoritative field above. Keyed by field; last-write-wins within a turn.
   pending_corrections: PendingCorrection[];
+  // How many times each question has been asked.
+  asked: Partial<Record<NextBestAction, number>>;
+  // Below the floor: they want to change the scope or the budget but have not said to what.
+  open_to_change: boolean;
 }
 
 export function createInitialState(): ProjectState {
@@ -119,5 +128,7 @@ export function createInitialState(): ProjectState {
     first_value_confidence: null,
     next_best_action: 'ASK_PROJECT_CONTEXT',
     pending_corrections: [],
+    asked: {},
+    open_to_change: false,
   };
 }

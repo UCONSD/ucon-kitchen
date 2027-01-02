@@ -178,6 +178,26 @@ one ordering, and the "triad" is simply its rigid opening.
 
 Modifiers and guards (override the ladder):
 
+- **Out-of-area first:** a ZIP already known to be out of area ends discovery even if
+  `project_type` is still unknown.
+- **Answer to the question just asked:** accepted at medium confidence, except `project_scope` and
+  budget, which always need the homeowner's own words (QUAL-SCOPE-001). Short answers count
+  ("the second one", "just cabinets", "85k"). A bare "yes"/"no" to a choice question is ambiguous.
+- **Never loop:** a question is asked at most twice, the second time in different words. Then the
+  agent moves to the next open gap. If nothing is left to ask and the hard floor is still unmet:
+  progress summary naming what is missing, no verdict.
+- **Budget below the floor:** after the last open gap, say that budget and scope do not match and
+  ask once whether to change the scope or the budget (`ASK_SCOPE_OR_BUDGET`). A change recomputes
+  the verdict; a refusal closes politely (`NURTURE`), with no designer and no promises
+  (QUAL-MISMATCH-001).
+- **Question wording and option order** come from the engine, so that "the second one" has one
+  meaning. The LLM writes the acknowledgement and the summary only — not on a re-asked question
+  and not after delivery, and any of its sentences about money or next steps is dropped.
+- **No promises, no invented money:** until lead persistence and handoff exist, never say that
+  someone will contact them or that the project is saved or flagged. Never state a dollar figure the
+  homeowner did not give, including the budget floors. "Help me with the budget" =
+  `SYSTEM_ASSISTED`: no number, a designer can help work out a range.
+
 - **Closed-field guard:** never ask a field known at high confidence.
 - **One response-required question per turn** (soft corrections allowed alongside).
 - **Photo-consolidation:** if >= 2 of {layout_type, island, size_class, product_level} are open
@@ -203,7 +223,7 @@ Modifiers and guards (override the ladder):
 - **Serviceability short-circuit:** out-of-area ZIP ends deep discovery (section 4.2 guard).
 
 The output each turn is a `next_best_action` (ASK_*, REQUEST_PHOTOS, REQUEST_PLANS,
-DELIVER_FIRST_VALUE, OUT_OF_AREA_REVIEW). The LLM phrases it naturally; the *choice* is the
+DELIVER_FIRST_VALUE, ASK_SCOPE_OR_BUDGET, NURTURE, OUT_OF_AREA_REVIEW). The LLM phrases it naturally; the *choice* is the
 engine's.
 
 ## 5. Worked example (occupied_remodel, ~9 minutes) — illustrative
@@ -228,8 +248,8 @@ engine's.
   still needs `project_scope` + a `product_level` read. Asks the human-legible product prompt.
   *(project_scope + product_level materialized)*
 - Hard floor met -> **DELIVER_FIRST_VALUE** at MEDIUM/HIGH confidence: a summary of their
-  project + "your budget and scope look aligned for a moderate reconfiguration at this level;
-  here's the direction; a designer can take it from here."
+  project + "no obvious mismatch between your budget and this scope, but a designer needs to
+  confirm that; here's the direction."
 
 Total: one open story + a photo + ~4 targeted turns. No form.
 

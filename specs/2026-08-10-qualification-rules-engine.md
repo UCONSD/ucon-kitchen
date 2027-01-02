@@ -78,7 +78,7 @@ intent_status            ACTIVE | PAUSED | WITHDRAWN
 customer_identity_status  ANONYMOUS | CONTACT_PROVIDED | CONTACT_VERIFIED
 next_best_action          ASK_ZIP | ASK_SCOPE | ASK_BUDGET | REQUEST_PHOTOS
                           | DELIVER_FIRST_VALUE | SAVE_PROJECT | HUMAN_DESIGN_REVIEW
-                          | OUT_OF_AREA_REVIEW | NURTURE | NOT_A_FIT
+                          | ASK_SCOPE_OR_BUDGET | OUT_OF_AREA_REVIEW | NURTURE | NOT_A_FIT
 ```
 
 Handoff is its **own** dimension — not a `conversation_stage`. A project can be in
@@ -170,6 +170,40 @@ QUAL-SCOPE-001  (how project_scope is obtained and materialized)
   # no quotable signal is NOT high, regardless of the model's self-reported confidence -> it
   # stays unknown_scope -> ASK_SCOPE. This rule applies to all high-stakes engine-materialized
   # drivers, especially project_scope and budget (they set the budget floor / verdict).
+  # How it is checked: the candidate carries a verbatim quote; the engine finds it in a homeowner
+  # message (ignoring case, punctuation, extra spaces) and checks it names that scope or that amount.
+  # A changed value for an already-known field needs a quote from the latest message.
+  # The whole message is read, not just the quote, so a quote cannot hide a "don't":
+  #   - negated work is not a signal ("don't touch the walls", "no installation");
+  #   - "full / whole / entire" counts only about the kitchen or the project ("whole family" does not);
+  #   - signals for two different scopes at once are ambiguous -> ASK_SCOPE.
+  # Budget amounts are parsed, in digits or words, and must equal the claimed amount (or contain it,
+  # for a stated range). A stated amount wins over "not sure" / "help" in the same message.
+  # A declared budget changes only when the message is about the budget.
+  # zip: exactly five digits, typed by the homeowner; anything else is not stored -> ASK_ZIP again.
+
+QUAL-FIRSTVALUE-001  (budget statement shown to the homeowner; computed by the engine)
+  Floors are UNCONFIRMED assumptions: they detect an obvious mismatch only, never sufficiency.
+  IF budget_source = CUSTOMER_DECLARED AND scope known AND amount < floor
+        -> BELOW_FLOOR: "budget and scope do not match" (not softened), then QUAL-MISMATCH-001.
+           Never followed by an offer of a designer.
+  ELSE IF budget_source = CUSTOMER_DECLARED AND scope known
+        -> NO_OBVIOUS_MISMATCH: no obvious mismatch, a designer needs to confirm.
+           Never "enough" / "adequate" / "aligned" / "realistic", even if asked directly.
+  ELSE  -> NO_VERDICT (refused, system-assisted, unknown): say nothing about fit.
+  Floor amounts are never told to the homeowner.
+
+QUAL-MISMATCH-001  (what happens after BELOW_FLOOR, once there is nothing else to ask)
+  next_best_action = ASK_SCOPE_OR_BUDGET: "would you like to change the scope or the budget?"
+  Asked ONCE per conversation. Then:
+    they give a new scope or budget  -> recompute the verdict (QUAL-FIRSTVALUE-001);
+                                        still BELOW_FLOOR -> NURTURE, the question is not repeated
+    they agree, or name "scope"/"budget", without the new value
+                                     -> one follow-up asking for the value itself, then as above
+    they decline, or answer anything else -> NURTURE
+  "Help me" / "rather not say" here does not unsay the declared amount (no switch to SYSTEM_ASSISTED).
+  NURTURE reply: a polite close. No designer, no contact, no promises. FIRST_VALUE is not delivered.
+  If they come back with a new scope or budget after the close, the verdict is recomputed.
 
 QUAL-BUDGET-001  (scope-aware budget floor; only when a number was declared)
   floor = MIN_BUDGET_BY_SCOPE[project_scope]
@@ -177,7 +211,7 @@ QUAL-BUDGET-001  (scope-aware budget floor; only when a number was declared)
         -> do not fail; next_best_action = ASK_SCOPE
   ELSE IF budget_source = CUSTOMER_DECLARED AND budget_amount < floor
         -> qualification_status = NOT_FIT  (reason = BUDGET_BELOW_SCOPE_FLOOR)
-        -> next_best_action = NURTURE
+        -> next_best_action = ASK_SCOPE_OR_BUDGET once, then NURTURE (QUAL-MISMATCH-001)
   # budget_source in {CUSTOMER_REFUSED, SYSTEM_ASSISTED, UNKNOWN} never fails this gate.
 
 QUAL-INTENT-001  (intent — explicit signals only, no scheduler)

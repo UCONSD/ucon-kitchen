@@ -16,7 +16,7 @@ export interface ChatMessage {
   content: string;
 }
 
-// Two passes, not one, so the mandate the phrasing pass enacts can be computed from
+// Two passes, not one, so the mandate the reply enacts can be computed from
 // POST-extraction state. A single combined call (extract + phrase together) forces the
 // mandate to be decided from stale pre-message state, which either re-asks something the
 // user just answered or — once that was banned — leaves the assistant silent for a turn
@@ -34,6 +34,7 @@ const extractionSchema = z.object({
       field: z.enum(MATERIALIZABLE_FIELDS),
       value: z.union([z.string(), z.number(), z.array(z.string())]),
       confidence: z.enum(FACT_CONFIDENCES),
+      evidence: z.string(),
     }),
   ),
 });
@@ -80,9 +81,21 @@ budget heuristics:
   they mention that may not be their budget). An explicit refusal ("I'd rather not say") is
   budget_source = "CUSTOMER_REFUSED" at HIGH confidence, with no amount.
 
+evidence: for every candidate copy, word for word, the part of the homeowner's message that shows
+it (use "" only if there is none). project_scope and budget are discarded without it. Never claim a
+scope the homeowner did not describe.
+
+Short answers: read the homeowner's latest message against the question just asked. "just cabinets",
+"the second one", "85k" are complete answers: emit them at high confidence with the answer as
+evidence. A bare "yes" to a choice between options answers nothing.
+
+budget_source = "SYSTEM_ASSISTED" when they do not know the budget or ask for help with it, and name
+no amount. "Not sure, maybe eighty grand" is budget_amount 80000. Asking for help with anything else
+(storage, layout) says nothing about the budget.
+
 Use these exact field names and enum values when you have signal for them:
 - project_type: "occupied_remodel" | "vacant_remodel" | "new_construction"
-- zip: a 5-digit string
+- zip: a 5-digit string, only as the homeowner typed it; never complete or look one up
 - project_scope: "cabinetry_only" | "cabinetry_install" | "full_kitchen_project"
 - budget_amount: a number (USD)
 - budget_source: "CUSTOMER_DECLARED" | "CUSTOMER_REFUSED" | "SYSTEM_ASSISTED"
@@ -100,13 +113,12 @@ Respond with the structured output only.`;
 }
 
 // ---------------------------------------------------------------------------------------
-// Pass 2 — phrasing only. Takes a mandate that was computed by the engine from
-// POST-extraction state (see engine/orchestrate.ts) and phrases a reply enacting it. The
-// LLM does not choose or override the mandate.
+// Pass 2 — acknowledgement only. The engine writes every question, the budget statement and the
+// out-of-area message (engine/replies.ts) and filters whatever comes back from here.
 // ---------------------------------------------------------------------------------------
 
 const phrasingSchema = z.object({
-  reply: z.string().describe('What you say to the homeowner, in natural conversational language.'),
+  reply: z.string().describe('Acknowledgement or summary in natural language. No questions.'),
 });
 
 export async function phraseResponse(
@@ -124,65 +136,35 @@ export async function phraseResponse(
 }
 
 function buildPhrasingPrompt(state: ProjectState, mandatedAction: NextBestAction): string {
-  return `You are UCON's AI Design Assistant, running a discovery conversation with a San Diego
-homeowner about a kitchen remodel. You are role-playing this for internal testing — the
-"homeowner" is a developer, but respond exactly as you would to a real customer.
+  return `You are UCON's AI Design Assistant, talking with a San Diego homeowner about a kitchen
+remodel. TONE: warm, professional, concise.
 
-TONE: warm, professional, concise. You are not a form.
+${describeTask(mandatedAction)}
 
-The Project State below already reflects everything extracted from the homeowner's latest
-message — so if they just answered a question, that answer is already captured in "CURRENT
-KNOWN PROJECT STATE" below. Your reply should briefly acknowledge what they just told you
-(referencing the conversation naturally) AND THEN ask exactly the assigned question below, in
-the same reply. Do not produce an acknowledge-only reply that ends without asking the
-assigned question — the only exception is DELIVER_FIRST_VALUE or OUT_OF_AREA_REVIEW, which
-end the discovery portion of the conversation by design.
+Never:
+- ask a question of any kind (the system adds the next one after your text);
+- judge the budget in any way, or say whether it fits the work;
+- mention any dollar figure the homeowner did not give;
+- promise contact, follow-up, saving or review of their project;
+- speak for the company or offer help: no "we", "us", "our", no "I can", "I'll", "I'd love to";
+- reassure ("you'll be in great hands").
+Only acknowledge or summarize what the homeowner said.
 
-THIS TURN'S ASSIGNED ACTION (decided deterministically — you do not choose or override it):
-${describeMandate(mandatedAction)}
-
-Do not ask about, or deliver, anything other than what's specified above — even if the
-homeowner's message raises other topics, or you think something else would be more valuable
-to ask; whatever else they raised is already captured in Project State and will inform a
-later turn's mandate. The one exception: you may add a brief soft-correction alongside the
-assigned question (see PENDING SOFT CORRECTIONS below) — that does not count as asking
-something else.
-
-Never assess whether the budget is realistic, sufficient, or too high or too low, and never
-compare the budget to the scope, on any turn before DELIVER_FIRST_VALUE. If the homeowner just
-gave a budget, acknowledge the number plainly (e.g. "got it — $85,000") and move straight to the
-assigned question; the budget-vs-scope alignment verdict is delivered only at First Value.
-
-CURRENT KNOWN PROJECT STATE (do not re-ask any of these):
+CURRENT KNOWN PROJECT STATE:
 ${describeKnownState(state)}
 ${describePendingCorrections(state)}
 
 Respond with the structured output only.`;
 }
 
-function describeMandate(action: NextBestAction): string {
-  switch (action) {
-    case 'ASK_ZIP':
-      return 'Ask for the project ZIP code — e.g. "What ZIP is the project in? It helps me factor in local pricing." This is the only thing to ask about this turn.';
-    case 'ASK_PROJECT_CONTEXT':
-      return "Ask what kind of project this is (remodeling the kitchen while still living there, remodeling a currently vacant property, or new construction) and briefly what they'd like to change, if you don't already have a confident read from extraction. This is the only thing to ask about this turn.";
-    case 'ASK_SCOPE':
-      return 'Ask, in plain language (not category names), whether this is cabinetry only, cabinetry plus installation, or a full kitchen project involving walls/plumbing/electrical. This is the only thing to ask about this turn.';
-    case 'ASK_BUDGET':
-      return 'Ask about their budget approach: do they already have a number in mind, or would they like help figuring out a realistic range? This is the only thing to ask about this turn.';
-    case 'ASK_SIZE_CLASS':
-      return 'Ask roughly how big the kitchen feels: compact, average, large, or very large. This is the only thing to ask about this turn.';
-    case 'ASK_LAYOUT_CHANGE':
-      return "Ask, in plain language, whether they're keeping the basic layout, making a moderate change, or doing a major reconfiguration (moving walls, plumbing, gas). This is the only thing to ask about this turn.";
-    case 'ASK_PRODUCT_OR_APPLIANCE':
-      return 'Ask, in plain human language, whether they picture a well-designed custom kitchen with good materials, or whether premium finishes, specialty details, and higher-end appliances (Sub-Zero/Wolf/Gaggenau-class) matter to them. This is the only thing to ask about this turn.';
-    case 'ASK_CUSTOMER_VALUE':
-      return "Ask what's bugging them most about the current kitchen, or the one thing they'd most love the new kitchen to have. This is the only thing to ask about this turn.";
-    case 'DELIVER_FIRST_VALUE':
-      return 'The hard floor is met. Deliver a First Value summary: briefly reflect what you understood about their project, say whether their budget and scope look aligned for the level of work described (or name the caveat if not), and say a designer can take it from here. Do not ask any further question.';
-    case 'OUT_OF_AREA_REVIEW':
-      return "Their ZIP is outside the current San Diego service area. Let them down gracefully and warmly: their project is being flagged for a closer look by the team rather than continuing automated discovery, and it's retained, not discarded. Do not continue discovery questions.";
+function describeTask(action: NextBestAction): string {
+  if (action === 'DELIVER_FIRST_VALUE') {
+    return 'Write a short summary of the project as you understand it (two or three sentences). If the summary was already given earlier in the conversation, write one short sentence responding to the latest message instead.';
   }
+  if (action === 'SUMMARIZE_PROGRESS') {
+    return 'Write two short sentences summarizing what you understand about the project so far.';
+  }
+  return 'Write ONE short sentence acknowledging what the homeowner just said.';
 }
 
 function describeKnownState(state: ProjectState): string {
@@ -205,7 +187,7 @@ function describeKnownState(state: ProjectState): string {
 function describePendingCorrections(state: ProjectState): string {
   if (state.pending_corrections.length === 0) return '';
   const lines = state.pending_corrections.map(
-    (c) => `- ${c.field}: guessed "${Array.isArray(c.value) ? c.value.join(', ') : c.value}" at medium confidence — offer this as a soft correction this turn, don't ask it as a fresh question.`,
+    (c) => `- ${c.field}: "${Array.isArray(c.value) ? c.value.join(', ') : c.value}"`,
   );
-  return `\nPENDING SOFT CORRECTIONS (mention briefly, inviting a fix if wrong):\n${lines.join('\n')}`;
+  return `\nUNCONFIRMED GUESSES (you may state one in plain words as "tell me if that's off", never as a question):\n${lines.join('\n')}`;
 }

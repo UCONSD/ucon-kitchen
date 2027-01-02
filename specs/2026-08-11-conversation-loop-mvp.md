@@ -49,12 +49,14 @@ data.
 3. The orchestrator runs the **opening triad**: confirms project context, asks **ZIP**, asks
    **budget approach** — skipping any already closed by narrative.
 4. Each turn, the **engine computes `next_best_action`** from the NBQ priority ladder
-   (serviceability -> context/scope -> budget -> hard-floor blockers -> customer value ->
-   enhancers), one response-required question per turn.
+   (project context -> serviceability -> scope -> budget -> hard-floor blockers -> customer
+   value -> enhancers; a known out-of-area ZIP overrides everything — see Playbook §4.5), one response-required question per turn.
 5. When the **hard floor** is met (`project_type`, serviceable `zip`, `project_scope`, budget
    handled, `size_class`, `layout_change`, at least one of `product_level`/`appliance_tier`, plus
    a pain/must-have), the system **delivers FIRST_VALUE** with a `first_value_confidence`.
    Otherwise it does NOT deliver — it gives a short progress summary and asks the missing blocker.
+   A declared budget below the scope floor is not delivered either: one question about changing the
+   scope or the budget, then recompute or close (QUAL-MISMATCH-001).
 6. A **debug view** shows the full Project State after every turn (raw, not styled).
 
 ## 4. Project State impact (subset for this path)

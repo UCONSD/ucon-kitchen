@@ -31,9 +31,11 @@ test('explicit $85,000 budget materializes without confirmation and unblocks ASK
   const base = parkedAtAskBudget();
   assert.equal(computeNextBestAction(base), 'ASK_BUDGET', 'precondition: ASK_BUDGET is the blocker');
 
-  const { state } = applyCandidateFacts(base, [
-    { field: 'budget_amount', value: 85000, confidence: 'high' },
-  ]);
+  const { state } = applyCandidateFacts(
+    base,
+    [{ field: 'budget_amount', value: 85000, confidence: 'high', evidence: '$85,000' }],
+    ['Our budget is around $85,000.'],
+  );
 
   assert.equal(state.budget_amount, 85000, 'amount materialized');
   assert.equal(state.budget_source, 'CUSTOMER_DECLARED', 'source derived from the declared amount');
@@ -64,9 +66,11 @@ const INVALID_AMOUNTS: Array<[string, CandidateFact['value']]> = [
 
 for (const [label, value] of INVALID_AMOUNTS) {
   test(`invalid budget_amount (${label}) is rejected and leaves ASK_BUDGET unresolved`, () => {
-    const { state, events } = applyCandidateFacts(parkedAtAskBudget(), [
-      { field: 'budget_amount', value, confidence: 'high' },
-    ]);
+    const { state, events } = applyCandidateFacts(
+      parkedAtAskBudget(),
+      [{ field: 'budget_amount', value, confidence: 'high', evidence: String(value) }],
+      [String(value)],
+    );
     assert.equal(state.budget_amount, null, 'amount not written');
     assert.equal(state.budget_source, 'UNKNOWN', 'source not derived from an invalid amount');
     assert.equal(state.pending_corrections.length, 0, 'invalid high-confidence value is ignored, not parked');
@@ -77,9 +81,11 @@ for (const [label, value] of INVALID_AMOUNTS) {
 }
 
 test('a valid amount at the upper sanity ceiling is still accepted', () => {
-  const { state } = applyCandidateFacts(parkedAtAskBudget(), [
-    { field: 'budget_amount', value: 10_000_000, confidence: 'high' },
-  ]);
+  const { state } = applyCandidateFacts(
+    parkedAtAskBudget(),
+    [{ field: 'budget_amount', value: 10_000_000, confidence: 'high', evidence: '10 million' }],
+    ['10 million'],
+  );
   assert.equal(state.budget_amount, 10_000_000, 'ceiling value accepted');
   assert.equal(state.budget_source, 'CUSTOMER_DECLARED');
   assert.notEqual(computeNextBestAction(state), 'ASK_BUDGET', 'advances');
@@ -95,9 +101,11 @@ test('invalid budget_source string is rejected and cannot advance ASK_BUDGET', (
 });
 
 test('a valid budget_source (CUSTOMER_REFUSED) is accepted and clears the budget floor', () => {
-  const { state } = applyCandidateFacts(parkedAtAskBudget(), [
-    { field: 'budget_source', value: 'CUSTOMER_REFUSED', confidence: 'high' },
-  ]);
+  const { state } = applyCandidateFacts(
+    parkedAtAskBudget(),
+    [{ field: 'budget_source', value: 'CUSTOMER_REFUSED', confidence: 'high', evidence: 'rather not say' }],
+    ["I'd rather not say."],
+  );
   assert.equal(state.budget_source, 'CUSTOMER_REFUSED');
   assert.ok(!evaluateHardFloor(state).missing.includes('budget'), 'refusal is a handled budget');
   assert.notEqual(computeNextBestAction(state), 'ASK_BUDGET', 'advances');
